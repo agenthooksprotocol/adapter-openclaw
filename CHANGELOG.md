@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.5.0](https://github.com/agenthooksprotocol/adapter-openclaw/compare/v0.4.0...v0.5.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* **oauth:** align OAuth with MCP SDK on agenthooksprotocol 0.18.0 ([#8](https://github.com/agenthooksprotocol/adapter-openclaw/issues/8))
+
+### Features
+
+* **oauth:** align OAuth with MCP SDK on agenthooksprotocol 0.18.0 ([#8](https://github.com/agenthooksprotocol/adapter-openclaw/issues/8)) ([141d3ee](https://github.com/agenthooksprotocol/adapter-openclaw/commit/141d3ee2f664698d50900abb1d66282dc37f7827))
+
 ## [0.4.0](https://github.com/agenthooksprotocol/adapter-openclaw/compare/v0.3.0...v0.4.0) (2026-11-19)
 
 
