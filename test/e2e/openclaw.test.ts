@@ -21,10 +21,29 @@ const VERSIONS = [
 const PLUGIN = "agent-hooks-protocol";
 let tarball = "";
 beforeAll(async () => {
-  const child = Bun.spawn(["npm", "pack", "--ignore-scripts", "--pack-destination", root], { cwd: REPO, stdout: "pipe", stderr: "pipe" });
-  const output = await new Response(child.stdout).text();
-  if ((await child.exited) !== 0) throw new Error(await new Response(child.stderr).text());
-  tarball = join(root, output.trim().split("\n").at(-1)!);
+  const pack = async (cwd: string) => {
+    const child = Bun.spawn(["npm", "pack", "--ignore-scripts", "--pack-destination", root], { cwd, stdout: "pipe", stderr: "pipe" });
+    const output = await new Response(child.stdout).text();
+    if ((await child.exited) !== 0) throw new Error(await new Response(child.stderr).text());
+    return join(root, output.trim().split("\n").at(-1)!);
+  };
+  tarball = await pack(REPO);
+  const pkg = JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")) as { dependencies?: Record<string, string> };
+  const spec = pkg.dependencies?.agenthooksprotocol;
+  if (spec?.startsWith("file:")) {
+    // OpenClaw installs the tarball into a temp staging dir, where a relative
+    // file: symlink would break its boundary scan: pack the local SDK into a
+    // tarball so npm extracts it without symlinks.
+    const sdkTarball = await pack(resolve(REPO, spec.slice("file:".length)));
+    const unpacked = join(root, "unpacked");
+    mkdirSync(unpacked, { recursive: true });
+    if (Bun.spawnSync(["tar", "-xzf", tarball, "-C", unpacked]).exitCode !== 0) throw new Error("failed to extract plugin tarball");
+    const manifestPath = join(unpacked, "package", "package.json");
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { dependencies: Record<string, string> };
+    manifest.dependencies.agenthooksprotocol = `file:${sdkTarball}`;
+    writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+    if (Bun.spawnSync(["tar", "-czf", tarball, "-C", unpacked, "package"]).exitCode !== 0) throw new Error("failed to repack plugin tarball");
+  }
 }, 60000);
 
 type Event = Record<string, any> & { type: string };

@@ -2,7 +2,7 @@
 // `openclaw ahp` on the Gateway's host.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createInterface } from "node:readline";
-import { AuthError } from "agenthooksprotocol/client";
+import { OAuthError } from "agenthooksprotocol/oauth";
 import type { Logins, Status } from "./logins.js";
 
 const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -34,7 +34,7 @@ export function callbackRoute(logins: () => Logins) {
       const backend = await current.complete(url.href);
       page(response, 200, "Signed in", `OpenClaw can now deliver to ${backend}. You can close this tab.`);
     } catch (error) {
-      const code = error instanceof AuthError ? error.code : "provider_failed";
+      const code = error instanceof OAuthError ? error.errorCode : "provider_failed";
       page(response, 400, "Not signed in", `${failureReason(code)} Run \`openclaw ahp login\` for a new link.`);
     }
     return true;
@@ -43,7 +43,7 @@ export function callbackRoute(logins: () => Logins) {
 
 /** Why a sign-in did not complete, by the SDK's code. */
 function failureReason(code: string): string {
-  return code === "interaction_required" ? "This sign-in link has expired or was already used." : code === "access_denied" ? "Sign-in was refused." : `Sign-in did not complete (${code}).`;
+  return code === "invalid_request" ? "This sign-in link has expired or was already used." : code === "access_denied" ? "Sign-in was refused." : `Sign-in did not complete (${code}).`;
 }
 
 function logoutText(result: { signedOut: boolean; forgotScopes: boolean }): string {
@@ -93,7 +93,7 @@ export function chatCommand(logins: () => Logins, backends: () => { id: string }
       }
       if (verb === "logout" && id) return { text: `${id}: ${logoutText(await current.logout(id))}` };
     } catch (error) {
-      return { text: `Agent Hooks Protocol: ${error instanceof AuthError ? error.code : error instanceof Error ? error.message : String(error)}` };
+      return { text: `Agent Hooks Protocol: ${error instanceof OAuthError ? error.errorCode : error instanceof Error ? error.message : String(error)}` };
     }
     return { text: "Usage: /ahp status | /ahp login [backend] | /ahp logout <backend>" };
   };
@@ -191,7 +191,7 @@ async function waitForLogin(logins: Logins, id: string, login: { expiresAt: numb
   lines?.on("line", (line) => {
     if (!line.trim()) return;
     pasted = logins.complete(line.trim()).then(() => {}, (error) => {
-      console.log(`Not signed in: ${error instanceof AuthError ? error.code : String(error)}`);
+      console.log(`Not signed in: ${error instanceof OAuthError ? error.errorCode : String(error)}`);
       lines.prompt();
     });
   });

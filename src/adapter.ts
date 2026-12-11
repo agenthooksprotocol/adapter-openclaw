@@ -4,12 +4,8 @@
 import { Hooks } from "agenthooksprotocol/client";
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk/plugin-entry";
 import { capabilitiesFor, gaps, MAX_CONTINUATIONS, narrow, type Grants } from "./capabilities.js";
-import { join } from "node:path";
-import type { StoredRecord } from "agenthooksprotocol/oauth";
-import { loadRegistration, stateDir, type LoadedRegistration } from "./config.js";
-import { configuredPort, Logins, type Completion, type PluginSettings } from "./oauth/logins.js";
-import { fileSecretStore } from "./oauth/secrets.js";
-import { keyedTokenStore, sweepLegacy, type ComparingStore, type KeyedStore } from "./oauth/store.js";
+import { loadRegistration, type LoadedRegistration } from "./config.js";
+import { configuredPort, Logins, type KeyedStore, type PendingEntry, type PluginSettings, type StoredCredentials } from "./oauth/logins.js";
 import type { Message, NativeMessage } from "./content.js";
 import { describe, type AnyResult } from "./effects.js";
 
@@ -136,13 +132,7 @@ export class Adapter {
       if (!registration) return undefined;
       const hooks = await this.#create(registration);
       for (const issue of hooks.initializationDiagnostics ?? []) {
-        this.warn(`Agent Hooks Protocol: ${issue.backendId}: ${issue.code}${issue.authError ? ` (${issue.authError})` : ""}`);
-        // The SDK tries a backend skipped for want of a login again once a sign-in for it
-        // is prepared in this process.
-        if (issue.recovery === "login") {
-          void this.#logins?.needsLogin(issue.backendId, issue.requiredScopes);
-          this.#logins?.initializationFailed.add(issue.backendId);
-        }
+        this.warn(`Agent Hooks Protocol: ${issue.backendId}: ${issue.code}`);
       }
       this.log(`delivering to ${registration.hooks.length} backend(s) from ${sources.join(", ")}`);
       return hooks;
@@ -165,20 +155,12 @@ export class Adapter {
       const settings = (this.api.pluginConfig ?? {}) as PluginSettings;
       const environment = process.env;
       const { state } = this.api.runtime;
-      const records = state.openKeyedStore<StoredRecord>({ namespace: "ahp-oauth", retention: "retained" }) as unknown as KeyedStore<StoredRecord>;
-      const leases = state.openKeyedStore<string>({ namespace: "ahp-oauth-leases", maxEntries: 10_000 }) as unknown as KeyedStore<string>;
+      const records = state.openKeyedStore<StoredCredentials>({ namespace: "ahp-oauth", retention: "retained" }) as unknown as KeyedStore<StoredCredentials>;
       // Retained state takes no TTL: pending logins expire here, each with its login.
-      const pending = state.openKeyedStore<StoredRecord>({ namespace: "ahp-oauth-pending", maxEntries: 10_000 }) as unknown as KeyedStore<StoredRecord>;
-      const stepUps = state.openKeyedStore<string>({ namespace: "ahp-oauth-step-up", retention: "retained" }) as unknown as ComparingStore<string>;
-      const legacy = state.openKeyedStore<string>({ namespace: "ahp-oauth-gateway", retention: "retained" }) as unknown as KeyedStore<string>;
-      void sweepLegacy(records, legacy).catch((error) => this.warn(`Agent Hooks Protocol: could not delete sign-ins left by an earlier version (${describe(error)})`));
-      const directory = join(stateDir(environment) ?? state.resolveStateDir(), "plugins", PLUGIN_ID, "oauth-secrets");
+      const pending = state.openKeyedStore<PendingEntry>({ namespace: "ahp-oauth-pending", maxEntries: 10_000 }) as unknown as KeyedStore<PendingEntry>;
       const logins = new Logins({
-        store: keyedTokenStore(records, leases, { pending, warn: (text) => this.warn(text) }),
-        stepUps,
-        // Completed logins expire with the pending ones, in their namespace.
-        completions: pending as unknown as KeyedStore<Completion>,
-        secrets: Logins.secrets(fileSecretStore(directory), settings, environment),
+        records,
+        pending,
         settings,
         environment,
         port: () => configuredPort(this.api.config as never, environment),
@@ -220,7 +202,12 @@ export class Adapter {
       const logins = this.logins();
       const client = new Hooks({ ...registration, hooks } as never, {
         source: SOURCE,
-        ...(logins ? { auth: logins.provider() } : {}),
+        ...(logins ? {
+          authProvider: logins.authProvider(),
+          auth: {
+            resolveCredentialReference: (reference: string) => logins.resolveReference(reference),
+          },
+        } : {}),
         harness: { name: "openclaw", version: this.api.runtime.version },
         capabilities: offered,
         manifestMetadata: {
@@ -348,9 +335,7 @@ export class Adapter {
     // The adapter reads no attachment back: release what the SDK kept.
     void result.content?.close().catch(() => {});
     for (const diagnostic of result.diagnostics) {
-      const line = `${diagnostic.backendId} ${diagnostic.phase}: ${diagnostic.code}${diagnostic.auth ? ` (${diagnostic.auth.code})` : ""}`;
-      // Shown at the next turn's start: a delivery never starts a login itself.
-      if (diagnostic.auth?.recovery === "login") void this.#logins?.needsLogin(diagnostic.backendId, diagnostic.auth.requiredScopes);
+      const line = `${diagnostic.backendId} ${diagnostic.phase}: ${diagnostic.code}`;
       if (diagnostic.syntheticDenial) this.warn(`${line} (denied by failure policy)`);
       else this.log(line);
     }
